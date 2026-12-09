@@ -152,6 +152,7 @@ details.fold>summary .eyebrow{display:block}
   </div>
   <span class="hmeta" id="hmeta">数据加载中</span>
   <button class="btn" id="tab-main" aria-pressed="true">看板</button>
+  <button class="btn" id="tab-opt" aria-pressed="false">光模块对照</button>
   <button class="btn" id="tab-data" aria-pressed="false">数据与回测</button>
   <button class="btn" id="share">分享视图</button>
 </div></header>
@@ -262,6 +263,8 @@ details.fold>summary .eyebrow{display:block}
   </div>
 </section>
 
+<section id="v-opt" hidden><div id="optRoot"></div></section>
+
 <section id="v-data" hidden>
   <div class="stack">
     <div class="card"><h2 class="t">数据序列与实际覆盖起点</h2><div class="tbl" id="srcBody"></div></div>
@@ -276,6 +279,267 @@ details.fold>summary .eyebrow{display:block}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.4.3/echarts.min.js"></script>
+<script>/*OPT_JS*/
+/* 光模块对照（中际旭创 / 新易盛 / 天孚通信 / 沐曦股份 + 相关 ETF）。数据：data/optical.json（fetch_optical.py 生成）。
+   由 fetch_optical.py 注入 web/index.html 的 OPT_JS 标记之间；依赖主脚本里的 $ el fmt pct cls esc toast CH S refresh。 */
+"use strict";
+const OPS = {code: "300502", range: "M6", etf: "515880", lag: 0, flowSrc: "em", cell: null};
+let OPT = null, OPT_LOADING = null;
+const OCOL = {"300308": "#1d7a60", "300502": "#6b55c9", "300394": "#a87a08", "688802": "#2a8c9b"};
+const ORANGES = [["M1", "近 1 个月"], ["M3", "近 3 个月"], ["M6", "近 6 个月"], ["Y1", "近 1 年"], ["ALL", "2024 年起"]];
+
+function optHash() { return ["opt", "s" + OPS.code, "r" + OPS.range, "e" + OPS.etf, "l" + OPS.lag, "f" + OPS.flowSrc].join("-"); }
+function optDecode(parts) {
+  for (const t of parts) {
+    if (t[0] === "s" && /^\d{6}$/.test(t.slice(1))) OPS.code = t.slice(1);
+    else if (t[0] === "r" && ORANGES.some(r => r[0] === t.slice(1))) OPS.range = t.slice(1);
+    else if (t[0] === "e" && /^\d{6}$/.test(t.slice(1))) OPS.etf = t.slice(1);
+    else if (t[0] === "l") OPS.lag = t[1] === "1" ? 1 : 0;
+    else if (t[0] === "f") OPS.flowSrc = ["self", "ths"].includes(t.slice(1)) ? t.slice(1) : "em";
+  }
+}
+
+function optStart(last) {
+  if (OPS.range === "ALL") return OPT.meta.start;
+  const m = {M1: 1, M3: 3, M6: 6, Y1: 12}[OPS.range]; const d = new Date(last + "T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() - m);
+  return d.toISOString().slice(0, 10);
+}
+const omap = (rows, f) => { const o = {}; for (const r of rows || []) o[r[0]] = f(r); return o; };
+
+/* 每只股票：按日期对齐的序列 */
+function optSeries(code) {
+  const s = OPT.stocks[code]; const K = s.k; const out = {dates: [], c: {}, ret: {}, k: {}};
+  for (let i = 0; i < K.length; i++) { const r = K[i]; out.dates.push(r[0]); out.c[r[0]] = r[4]; out.k[r[0]] = r; if (i) out.ret[r[0]] = r[4] / K[i - 1][4] - 1; }
+  const da = s.da || {}; out.amt = {}; out.turn = {}; out.amtz = {};
+  const ds = out.dates;
+  for (let i = 0; i < ds.length; i++) { const v = da[ds[i]]; if (!v) continue; out.amt[ds[i]] = v[0] / 1e8; out.turn[ds[i]] = v[1];
+    const prev = ds.slice(Math.max(0, i - 20), i).map(d => da[d] && da[d][0]).filter(x => x); if (prev.length >= 10) out.amtz[ds[i]] = Math.log(v[0] / (prev.reduce((a, b) => a + b, 0) / prev.length)); }
+  out.mg = omap(s.mg, r => r); out.rzye = omap(s.mg, r => r[1]); out.rzjme = omap(s.mg, r => r[5]);
+  out.rzchg = {}; for (let i = 1; i < (s.mg || []).length; i++) { const a = s.mg[i - 1][1], b = s.mg[i][1]; if (a) out.rzchg[s.mg[i][0]] = b / a - 1; }
+  out.rzshare = {}; for (const r of s.mg || []) { const a = out.amt[r[0]]; if (a && r[3] != null) out.rzshare[r[0]] = r[3] / a; }
+  out.ff = omap(s.ff, r => r); out.main = omap(s.ff, r => r[1]); out.xl = omap(s.ff, r => r[5]); out.lg = omap(s.ff, r => r[4]); out.md = omap(s.ff, r => r[3]); out.sm = omap(s.ff, r => r[2]);
+  out.tlg = omap(s.tf, r => r[1] - r[2]); out.tmd = omap(s.tf, r => r[3] - r[4]); out.tsm = omap(s.tf, r => r[5] - r[6]); out.tnet = omap(s.tf, r => r[1] - r[2] + r[3] - r[4] + r[5] - r[6]);
+  out.st = omap(s.st, r => r); out.stnet = omap(s.st, r => r[1] - r[2]); out.stbig = omap(s.st, r => r[3] - r[4]); out.stsmall = omap(s.st, r => r[5] - r[6]);
+  return out;
+}
+function etfSeries(code) {
+  const e = OPT.etfs[code]; const o = {c: {}, sh: {}, flow: {}, ret: {}, amt: {}};
+  if (!e) return o;
+  e.rows.forEach((r, i) => { o.c[r[0]] = r[1]; if (r[2] != null) o.sh[r[0]] = r[2]; if (r[3] != null) o.flow[r[0]] = r[3]; if (r[4] != null) o.amt[r[0]] = r[4]; if (i) o.ret[r[0]] = r[1] / e.rows[i - 1][1] - 1; });
+  return o;
+}
+
+function oPearson(pairs) {
+  const n = pairs.length; if (n < 8) return {r: null, n};
+  let sx = 0, sy = 0; for (const [x, y] of pairs) { sx += x; sy += y; } const mx = sx / n, my = sy / n;
+  let a = 0, b = 0, c = 0; for (const [x, y] of pairs) { a += (x - mx) * (y - my); b += (x - mx) ** 2; c += (y - my) ** 2; }
+  return {r: b && c ? a / Math.sqrt(b * c) : null, n};
+}
+/* 因子 t 与收益 t+lag 配对 */
+function pairUp(dates, fac, ret, lag) {
+  const out = [];
+  for (let i = 0; i + lag < dates.length; i++) { const x = fac[dates[i]], y = ret[dates[i + lag]]; if (x != null && y != null && isFinite(x) && isFinite(y)) out.push([x, y, dates[i]]); }
+  return out;
+}
+
+function optFactors() {
+  const F = [
+    ["amtz", "放量程度", "当日成交额 ÷ 前 20 日均额（取对数）", "da"],
+    ["turn", "换手率", "东财口径，%", "da"],
+    ["rzjme", "融资净买入", "融资买入 − 融资偿还（亿元）", "mg"],
+    ["rzchg", "融资余额变化率", "当日融资余额 ÷ 前一日 − 1", "mg"],
+    ["rzshare", "融资买入占成交额", "融资买入额 ÷ 当日成交额", "mg"],
+    ["main", "主力净流入", "东财：超大单 + 大单净额（第三方口径）", "ff"],
+    ["xl", "超大单净额", "东财：≥100 万元或 ≥50 万股", "ff"],
+    ["lg", "大单净额", "东财：20–100 万元", "ff"],
+    ["md", "中单净额", "东财：4–20 万元", "ff"],
+    ["sm", "小单净额", "东财：<4 万元", "ff"],
+    ["tlg", "大单净额（同花顺）", "同花顺个股页资金流向，当日收盘后存档", "tf"],
+    ["tsm", "小单净额（同花顺）", "同花顺个股页资金流向，当日收盘后存档", "tf"],
+    ["stnet", "自算主动净额", "腾讯 3 秒快照，主动买 − 主动卖（全部）", "st"],
+    ["stbig", "自算大额净额", "3 秒快照成交额 ≥100 万的主动买 − 主动卖", "st"],
+    ["stsmall", "自算小额净额", "3 秒快照成交额 <20 万的主动买 − 主动卖", "st"],
+  ];
+  for (const [c, e] of Object.entries(OPT.etfs)) { F.push(["etfflow:" + c, e.name + " 净申赎", "份额变化 × 收盘价（亿元）", "etf"]); F.push(["etfret:" + c, e.name + " 涨跌幅", "ETF 日涨跌", "etf"]); }
+  return F;
+}
+function facSeries(SS, key) {
+  if (key.startsWith("etfflow:")) return etfSeries(key.slice(8)).flow;
+  if (key.startsWith("etfret:")) return etfSeries(key.slice(7)).ret;
+  return SS[key] || {};
+}
+
+async function loadOpt() {
+  if (OPT) return OPT;
+  OPT_LOADING = OPT_LOADING || fetch("data/optical.json", {cache: "no-cache"}).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+  OPT = await OPT_LOADING; return OPT;
+}
+
+async function renderOpt() {
+  const root = $("#optRoot");
+  if (!OPT) { root.innerHTML = '<div class="card" style="margin-top:14px">光模块对照数据加载中…</div>'; try { await loadOpt(); } catch (e) { root.innerHTML = ""; root.append(el("div", {class: "gap", text: "光模块对照数据未能加载：" + e.message})); return; } }
+  if (!OPT.stocks[OPS.code]) OPS.code = "300502";
+  if (OPS.flowSrc === "em" && !Object.values(OPT.stocks).some(x => (x.ff || []).length)) OPS.flowSrc = "self"; if (!OPT.etfs[OPS.etf]) OPS.etf = Object.keys(OPT.etfs)[0];
+  const SS = {}; for (const c of Object.keys(OPT.stocks)) SS[c] = optSeries(c);
+  const last = OPT.meta.last; const st = optStart(last);
+  root.innerHTML = "";
+  /* 说明 */
+  root.append(el("div", {class: "card intro", style: "margin-top:14px"},
+    ohtml("p", {html: `四家公司的价格、成交、两融、大单 / 小单与相关 ETF 放在同一时间轴上，并计算它们与股价涨跌的相关系数。收盘数据截至 <b>${esc(last)}</b>，更新 ${esc(OPT.meta.updated_vancouver)}（温哥华）。`}),
+    ohtml("p", {html: `口径：股价 = 同花顺前复权日线；两融 = 交易所个股明细（东财整理）；大单 / 小单有三种：<span class="chip warn">东财口径</span> 第三方按逐笔委托推算、约近 120 个交易日；<span class="chip warn">同花顺口径</span> 同花顺个股页资金流向，只能取当天，收盘后逐日存档；<span class="chip ok">自算</span> 用本机存档的腾讯 3 秒成交快照自己统计。后两种只从存档起有。相关只说明同步程度，不代表因果，不构成买卖建议。`}),
+    optErrNote()));
+  /* 控件 */
+  const ctr = el("div", {class: "ctrls"});
+  const chips = el("div", {class: "chips", style: "margin:0"});
+  for (const [c, s] of Object.entries(OPT.stocks)) { const on = c === OPS.code; chips.append(el("span", {class: "chip" + (on ? " on" : ""), role: "button", tabindex: "0", onclick: () => { OPS.code = c; OPS.cell = null; refresh(); }},
+    el("i", {style: `background:${OCOL[c]}`}), el("span", {text: s.name + " " + c}))); }
+  const sel = (opts, v, f) => { const x = el("select"); for (const [a, b] of opts) x.append(el("option", {value: a, text: b})); x.value = v; x.addEventListener("change", () => { f(x.value); refresh(); }); return x; };
+  ctr.append(chips, el("label", {}, "范围", sel(ORANGES, OPS.range, v => OPS.range = v)),
+    el("label", {}, "对照 ETF", sel(Object.entries(OPT.etfs).map(([c, e]) => [c, e.name + " " + c]), OPS.etf, v => OPS.etf = v)),
+    el("label", {}, "大单口径", sel([["em", "东财口径"], ["ths", "同花顺口径"], ["self", "自算（3 秒快照）"]], OPS.flowSrc, v => OPS.flowSrc = v)));
+  root.append(ctr);
+
+  /* 1 走势对照 + 读数表 */
+  const c1 = el("div", {class: "card"}); root.append(c1);
+  c1.append(el("p", {class: "eyebrow", text: "一 · 走势"}), el("h2", {class: "t", text: "四家与 ETF 走势对照（起点 = 100）"}));
+  const box1 = el("div", {class: "chartbox", style: "height:340px"}); c1.append(box1);
+  const allDates = [...new Set(Object.values(SS).flatMap(x => x.dates))].filter(d => d >= st).sort();
+  const series1 = [];
+  for (const [c, s] of Object.entries(OPT.stocks)) { const X = SS[c]; let base = null;
+    series1.push({name: s.name, type: "line", showSymbol: false, lineStyle: {width: c === OPS.code ? 2.6 : 1.4}, itemStyle: {color: OCOL[c]}, connectNulls: false,
+      data: allDates.map(d => { const v = X.c[d]; if (v == null) return null; if (base == null) base = v; return +(v / base * 100).toFixed(2); })}); }
+  const E = etfSeries(OPS.etf); { let base = null; series1.push({name: OPT.etfs[OPS.etf].name, type: "line", showSymbol: false, lineStyle: {width: 1.6, type: "dashed"}, itemStyle: {color: "#5d6672"},
+    data: allDates.map(d => { const v = E.c[d]; if (v == null) return null; if (base == null) base = v; return +(v / base * 100).toFixed(2); })}); }
+  optChart("opt1", box1, {animation: false, grid: {left: 48, right: 16, top: 34, bottom: 56}, legend: {top: 0, textStyle: {fontSize: 12}},
+    tooltip: {trigger: "axis", valueFormatter: v => v == null ? "—" : v.toFixed(1)}, xAxis: {type: "category", data: allDates, axisLabel: {fontSize: 11}},
+    yAxis: {type: "log", logBase: 2, scale: true, axisLabel: {fontSize: 11}, splitLine: {lineStyle: {color: "#d2d6dc"}}}, dataZoom: [{type: "inside"}, {type: "slider", height: 18, bottom: 8}], series: series1});
+  c1.append(el("p", {class: "note", text: "纵轴为对数刻度，同样的涨跌幅高度相同。上市晚于起点的（如沐曦股份）从上市首日起算 100。"}));
+  /* 读数表 */
+  const sumRow = (c) => { const X = SS[c], ds = X.dates.filter(d => d >= st); if (!ds.length) return null; const d0 = ds[0], d1 = ds[ds.length - 1];
+    const rets = ds.map(d => X.ret[d]).filter(x => x != null); const vol = rets.length > 5 ? Math.sqrt(rets.reduce((a, b) => a + b * b, 0) / rets.length) * Math.sqrt(250) : null;
+    const sum = (m, n) => { const dd = ds.slice(-n); let s = 0, k = 0; for (const d of dd) if (m[d] != null) { s += m[d]; k++; } return k ? s : null; };
+    const mgD = ds.filter(d => X.rzye[d] != null); const mgLast = mgD.length ? X.rzye[mgD[mgD.length - 1]] : null; const mg20 = mgD.length > 20 ? X.rzye[mgD[mgD.length - 21]] : null;
+    const tv = ds.slice(-20).map(d => X.turn[d]).filter(x => x != null);
+    return {c, name: OPT.stocks[c].name, close: X.c[d1], d1, rng: X.c[d1] / X.c[d0] - 1, vol, turn20: tv.length ? tv.reduce((a, b) => a + b, 0) / tv.length : null,
+      mgLast, mgChg: mgLast != null && mg20 ? mgLast / mg20 - 1 : null, mgDay: mgD[mgD.length - 1], rzshare: X.rzshare[mgD[mgD.length - 1]],
+      main5: sum(X.main, 5), t5: sum(X.tlg, 5), tn: ds.slice(-5).filter(d => X.tlg[d] != null).length, st5: sum(X.stnet, 5), sn: ds.slice(-5).filter(d => X.stnet[d] != null).length}; };
+  const rows = Object.keys(OPT.stocks).map(sumRow).filter(Boolean);
+  const t = el("table"); t.innerHTML = `<thead><tr><th>公司</th><th class="n">收盘</th><th class="n">区间涨跌</th><th class="n">年化波动</th><th class="n">近20日均换手</th><th class="n">融资余额（亿）</th><th class="n">融资 20 日变化</th><th class="n">融资买入占成交</th><th class="n">大单净额 5 日（亿）东财 / 同花顺</th><th class="n">自算主动净额 5 日（亿）</th></tr></thead>`;
+  const tb = el("tbody"); for (const r of rows) tb.insertAdjacentHTML("beforeend", `<tr><td><span style="color:${OCOL[r.c]}">●</span> ${esc(r.name)} <small class="muted">${r.c}</small></td><td class="n">${fmt(r.close)}<br><small class="muted">${r.d1}</small></td>
+    <td class="n ${cls(r.rng)}">${pct(r.rng, 1)}</td><td class="n">${r.vol == null ? "—" : (r.vol * 100).toFixed(0) + "%"}</td><td class="n">${r.turn20 == null ? "—" : r.turn20.toFixed(2) + "%"}</td>
+    <td class="n">${fmt(r.mgLast)}<br><small class="muted">${r.mgDay || ""}</small></td><td class="n ${cls(r.mgChg)}">${pct(r.mgChg, 1)}</td><td class="n">${r.rzshare == null ? "—" : (r.rzshare * 100).toFixed(1) + "%"}</td>
+    <td class="n"><span class="${cls(r.main5)}">${fmt(r.main5)}</span> / <span class="${cls(r.t5)}">${fmt(r.t5)}</span>${r.tn && r.tn < 5 ? `<br><small class="muted">同花顺 ${r.tn} 天</small>` : ""}</td><td class="n ${cls(r.st5)}">${fmt(r.st5)}${r.sn && r.sn < 5 ? `<br><small class="muted">${r.sn} 天</small>` : ""}</td></tr>`);
+  t.append(tb); c1.append(el("div", {class: "tbl", style: "margin-top:8px"}, t));
+  c1.append(el("p", {class: "note", text: "两融为 T 日数据、T+1 早上公布，所以「融资余额」日期可能比收盘日早一天。自算主动净额只含已存档的交易日，天数不足 5 天时按已有天数合计。"}));
+
+  /* 2 单股联动面板 */
+  const X = SS[OPS.code]; const name = OPT.stocks[OPS.code].name;
+  const c2 = el("div", {class: "card", style: "margin-top:12px"}); root.append(c2);
+  c2.append(el("p", {class: "eyebrow", text: "二 · 联动"}), el("h2", {class: "t", text: `${name}：股价 × 成交 × 两融 × 大单小单 × ETF`}),
+    el("p", {class: "note", style: "margin:0 0 6px", text: "五个面板共用时间轴：在任一面板拖动或滚轮缩放，其他面板同步；鼠标停在某一天，所有面板同时显示当天数值。"}));
+  const box2 = el("div", {class: "chartbox", style: "height:900px"}); c2.append(box2);
+  const ds = X.dates.filter(d => d >= st);
+  const ma = n => ds.map(d => { const i = X.dates.indexOf(d); if (i < n - 1) return null; let s = 0; for (let j = i - n + 1; j <= i; j++) s += X.c[X.dates[j]]; return +(s / n).toFixed(2); });
+  const up = d => (X.ret[d] || 0) >= 0;
+  const UPC = "#d1373b", DNC = "#11865a";
+  const flowBars = OPS.flowSrc === "em" ?
+    [["超大单", "xl", "#7a1f22"], ["大单", "lg", "#d1373b"], ["中单", "md", "#e8a0a2"], ["小单", "sm", "#8b939d"]] : OPS.flowSrc === "ths" ?
+    [["大单", "tlg", "#d1373b"], ["中单", "tmd", "#e8a0a2"], ["小单", "tsm", "#8b939d"]] :
+    [["≥100 万快照", "stbig", "#d1373b"], ["<20 万快照", "stsmall", "#8b939d"]];
+  const flowLine = OPS.flowSrc === "em" ? ["主力净流入累计", "main"] : OPS.flowSrc === "ths" ? ["同花顺净额累计", "tnet"] : ["自算主动净额累计", "stnet"];
+  let cum = 0; const cumData = ds.map(d => { const v = X[flowLine[1]][d]; if (v == null) return null; cum += v; return +cum.toFixed(3); });
+  const hasFlow = cumData.some(v => v != null);
+  const G = [[40, 230], [300, 110], [440, 130], [600, 130], [760, 110]];
+  const grids = G.map(([top, h]) => ({left: 64, right: 64, top, height: h}));
+  const xa = grids.map((g, i) => ({type: "category", gridIndex: i, data: ds, axisLabel: {show: i === 4, fontSize: 11}, axisTick: {show: i === 4}, axisPointer: {label: {show: i === 4}}}));
+  const ya = (gi, nm, opt = {}) => Object.assign({type: "value", gridIndex: gi, scale: true, name: nm, nameTextStyle: {fontSize: 11, color: "#5d6672", align: "left"}, nameGap: 6, axisLabel: {fontSize: 10.5}, splitLine: {lineStyle: {color: "#e1e4e8"}}}, opt);
+  const yAxis = [ya(0, "股价（前复权）"), ya(1, "成交额（亿）"), ya(1, "换手 %", {position: "right", splitLine: {show: false}}),
+    ya(2, "融资余额（亿）"), ya(2, "融资净买入（亿）", {position: "right", splitLine: {show: false}}),
+    ya(3, {em: "大单/小单净额（亿，东财）", ths: "大单/小单净额（亿，同花顺）", self: "自算净额（亿）"}[OPS.flowSrc]), ya(3, "累计（亿）", {position: "right", splitLine: {show: false}}),
+    ya(4, OPT.etfs[OPS.etf].name + " 净申赎（亿）"), ya(4, "区间累计净申赎（亿）", {position: "right", splitLine: {show: false}})];
+  const series2 = [
+    {name: "K 线", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: ds.map(d => { const r = X.k[d]; return [r[1], r[4], r[3], r[2]]; }), itemStyle: {color: UPC, color0: DNC, borderColor: UPC, borderColor0: DNC}},
+    {name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ma(20), showSymbol: false, lineStyle: {width: 1.2, color: "#a87a08"}},
+    {name: "MA60", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ma(60), showSymbol: false, lineStyle: {width: 1.2, color: "#6b55c9"}},
+    {name: "成交额", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: ds.map(d => ({value: X.amt[d] != null ? +X.amt[d].toFixed(2) : null, itemStyle: {color: up(d) ? UPC : DNC, opacity: .75}}))},
+    {name: "换手率", type: "line", xAxisIndex: 1, yAxisIndex: 2, data: ds.map(d => X.turn[d] ?? null), showSymbol: false, lineStyle: {width: 1.2, color: "#2a8c9b"}},
+    {name: "融资余额", type: "line", xAxisIndex: 2, yAxisIndex: 3, data: ds.map(d => X.rzye[d] != null ? +X.rzye[d].toFixed(2) : null), showSymbol: false, lineStyle: {width: 1.8, color: "#1d7a60"}, areaStyle: {color: "rgba(29,122,96,.08)"}},
+    {name: "融资净买入", type: "bar", xAxisIndex: 2, yAxisIndex: 4, data: ds.map(d => ({value: X.rzjme[d] != null ? +X.rzjme[d].toFixed(2) : null, itemStyle: {color: (X.rzjme[d] || 0) >= 0 ? UPC : DNC, opacity: .6}}))},
+    ...flowBars.map(([nm, key, col]) => ({name: nm, type: "bar", stack: "f", xAxisIndex: 3, yAxisIndex: 5, data: ds.map(d => X[key][d] != null ? +X[key][d].toFixed(3) : null), itemStyle: {color: col}})),
+    {name: flowLine[0], type: "line", xAxisIndex: 3, yAxisIndex: 6, data: cumData, showSymbol: false, connectNulls: true, lineStyle: {width: 1.8, color: "#1a2028"}},
+    {name: "ETF 净申赎", type: "bar", xAxisIndex: 4, yAxisIndex: 7, data: ds.map(d => ({value: E.flow[d] ?? null, itemStyle: {color: (E.flow[d] || 0) >= 0 ? UPC : DNC, opacity: .7}}))},
+    {name: "ETF 累计净申赎", type: "line", xAxisIndex: 4, yAxisIndex: 8, data: (() => { let a = 0; return ds.map(d => { if (E.flow[d] == null) return null; a += E.flow[d]; return +a.toFixed(2); }); })(), showSymbol: false, connectNulls: true, lineStyle: {width: 1.6, color: "#5d6672"}},
+  ];
+  optChart("opt2", box2, {animation: false, grid: grids, xAxis: xa, yAxis, series: series2, legend: {top: 0, type: "scroll", textStyle: {fontSize: 11.5}},
+    axisPointer: {link: [{xAxisIndex: "all"}]}, tooltip: {trigger: "axis", axisPointer: {type: "cross"}, confine: true, textStyle: {fontSize: 12},
+      formatter: ps => { if (!ps.length) return ""; const d = ps[0].axisValue; const r = X.ret[d]; let h = `<b>${d}</b> 涨跌 <span style="color:${(r || 0) >= 0 ? UPC : DNC}">${pct(r)}</span><br>`;
+        for (const p of ps) { if (p.seriesType === "candlestick") { const k = X.k[d]; h += `开 ${k[1]} 高 ${k[2]} 低 ${k[3]} 收 ${k[4]}<br>`; continue; } const v = p.value && typeof p.value === "object" ? p.value.value : p.value; if (v == null) continue; h += `${p.marker}${p.seriesName} ${typeof v === "number" ? v.toLocaleString("zh-CN", {maximumFractionDigits: 3}) : v}<br>`; } return h; }},
+    dataZoom: [{type: "inside", xAxisIndex: [0, 1, 2, 3, 4]}, {type: "slider", xAxisIndex: [0, 1, 2, 3, 4], bottom: 4, height: 18}]});
+  const notes = [];
+  if (OPS.flowSrc === "em") notes.push("东财口径大单 / 小单只有近约 120 个交易日；更早的日期留空。");
+  else if (OPS.flowSrc === "ths") notes.push(`同花顺口径只能取到当天，从 ${((OPT.stocks[OPS.code].tf || [])[0] || ["2026-12-09"])[0]} 起每天收盘后存档，目前 ${(OPT.stocks[OPS.code].tf || []).length} 天。`);
+  else notes.push(`自算口径目前存档 ${OPT.stocks[OPS.code].st.length} 个交易日（${(OPT.stocks[OPS.code].st[0] || [""])[0] || "无"} 起）；3 秒快照是 3 秒内成交的合计，不等于单笔订单大小，「≥100 万快照」只能近似代表大额成交。`);
+  if (!hasFlow) notes.push("当前范围内没有大单 / 小单数据。");
+  notes.push("成交额：最近约 140 个交易日为同花顺 / 腾讯实际值（换手率同），更早为 成交量 ×（高+低+收）/3 的近似值。");
+  notes.push(`ETF 净申赎 = 交易所当日份额变化 × 收盘价；份额单日变动超过 40% 视为拆分 / 合并，不计入；右轴为所选范围内的累计净申赎。${OPT.etfs[OPS.etf].desc}。`);
+  c2.append(el("p", {class: "note", text: notes.join(" ")}));
+
+  /* 3 关联性 */
+  const c3 = el("div", {class: "card", style: "margin-top:12px"}); root.append(c3);
+  c3.append(el("p", {class: "eyebrow", text: "三 · 关联性"}), el("h2", {class: "t", text: "各项数据与股价涨跌的相关系数"}));
+  const lagSel = sel([["0", "同一天（当天数据 vs 当天涨跌）"], ["1", "领先一天（今天数据 vs 明天涨跌）"]], String(OPS.lag), v => OPS.lag = +v);
+  c3.append(el("div", {class: "ctrls"}, el("label", {}, "配对方式", lagSel), el("span", {class: "muted", style: "font-size:12.5px", text: `样本 = 所选范围（${st} 起）内两边都有数据的交易日；点任一格看散点图。`})));
+  const facs = optFactors(); const codes = Object.keys(OPT.stocks);
+  const tb3 = el("table"); tb3.innerHTML = `<thead><tr><th>数据项</th>${codes.map(c => `<th class="n" style="color:${OCOL[c]}">${esc(OPT.stocks[c].name)}</th>`).join("")}<th>说明</th></tr></thead>`;
+  const body3 = el("tbody"); const shade = r => { if (r == null) return "transparent"; const a = Math.min(1, Math.abs(r) / 0.8) * 0.55; return r >= 0 ? `rgba(209,55,59,${a})` : `rgba(17,134,90,${a})`; };
+  const empty = [];
+  for (const [key, label, desc] of facs) {
+    if (codes.every(c => { const XX = SS[c]; return pairUp(XX.dates.filter(d => d >= st), facSeries(XX, key), XX.ret, OPS.lag).length === 0; })) { empty.push(label); continue; }
+    const tr = el("tr"); tr.append(el("td", {text: label}));
+    for (const c of codes) { const XX = SS[c]; const dd = XX.dates.filter(d => d >= st); const res = oPearson(pairUp(dd, facSeries(XX, key), XX.ret, OPS.lag)); const sig = res.r != null && Math.abs(res.r) > 2 / Math.sqrt(res.n);
+      const on = OPS.cell && OPS.cell[0] === key && OPS.cell[1] === c;
+      const td = el("td", {class: "n", style: `background:${res.n >= 20 ? shade(res.r) : "transparent"};cursor:pointer;${on ? "outline:2px solid #1a2028;outline-offset:-2px;" : ""}`, title: `样本 ${res.n} 天`,
+        onclick: () => { OPS.cell = [key, c]; refresh(); }});
+      td.innerHTML = res.r == null ? `<span class="muted">样本不足<br><small>${res.n} 天</small></span>` : `<b style="font-family:var(--mono)">${res.r >= 0 ? "+" : ""}${res.r.toFixed(2)}</b>${sig ? "" : "<small class=muted>*</small>"}<br><small class="muted">${res.n} 天</small>`;
+      tr.append(td); }
+    tr.append(el("td", {class: "muted", style: "font-size:12px", text: desc})); body3.append(tr);
+  }
+  /* 四家日收益互相关 */
+  tb3.append(body3); c3.append(el("div", {class: "tbl"}, tb3));
+  if (empty.length) c3.append(el("p", {class: "note", text: "所选范围内暂无数据、未列出：" + empty.join("、") + "。"}));
+  c3.append(ohtml("p", {class: "note", html: "颜色：<span style='color:#d1373b'>红 = 正相关</span>（数据越大，涨得越多），<span style='color:#11865a'>绿 = 负相关</span>；颜色越深关系越强。带 * 的格子 |r| 小于 2/√样本数，可视为统计上不明显。样本少于 20 天不上色。<br>注意：主力 / 大单净流入按成交方向推算，与当天涨跌天然同向，所以「同一天」相关偏高属于口径使然；判断有无预示作用，请切到「领先一天」。"}));
+  if (OPS.cell) {
+    const [key, c] = OPS.cell; const XX = SS[c]; const dd = XX.dates.filter(d => d >= st); const P = pairUp(dd, facSeries(XX, key), XX.ret, OPS.lag); const res = oPearson(P);
+    const lab = (facs.find(f => f[0] === key) || [, key])[1];
+    const box3 = el("div", {class: "chartbox", style: "height:320px;margin-top:8px"}); c3.append(el("h3", {style: "font-size:15px;margin:12px 0 0", text: `散点：${OPT.stocks[c].name} · ${lab}（${OPS.lag ? "今天数据 vs 明天涨跌" : "同一天"}）r = ${res.r == null ? "—" : res.r.toFixed(2)}，${res.n} 天`}), box3);
+    let fit = []; if (P.length >= 8) { const n = P.length; const mx = P.reduce((a, p) => a + p[0], 0) / n, my = P.reduce((a, p) => a + p[1], 0) / n; let sxy = 0, sxx = 0; for (const [x, y] of P) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; } const b = sxx ? sxy / sxx : 0; const xs = P.map(p => p[0]); const lo = Math.min(...xs), hi = Math.max(...xs); fit = [[lo, (my + b * (lo - mx)) * 100], [hi, (my + b * (hi - mx)) * 100]]; }
+    optChart("opt3", box3, {animation: false, grid: {left: 56, right: 20, top: 16, bottom: 44}, tooltip: {trigger: "item", formatter: p => p.seriesType === "scatter" ? `${p.data[2]}<br>${lab} ${(+p.data[0]).toFixed(3)}<br>涨跌 ${(+p.data[1]).toFixed(2)}%` : ""},
+      xAxis: {type: "value", scale: true, name: lab, nameLocation: "middle", nameGap: 26, axisLabel: {fontSize: 11}}, yAxis: {type: "value", scale: true, name: "涨跌 %", axisLabel: {fontSize: 11}},
+      series: [{type: "scatter", symbolSize: 6, itemStyle: {color: OCOL[c], opacity: .7}, data: P.map(p => [p[0], +(p[1] * 100).toFixed(3), p[2]])}, {type: "line", data: fit, showSymbol: false, lineStyle: {color: "#1a2028", type: "dashed"}}]});
+  }
+
+  /* 4 四家与 ETF 日收益相关矩阵 */
+  const c4 = el("div", {class: "card", style: "margin-top:12px"}); root.append(c4);
+  c4.append(el("p", {class: "eyebrow", text: "四 · 联动程度"}), el("h2", {class: "t", text: "四家与 ETF 的日涨跌相关矩阵"}));
+  const items = [...codes.map(c => [c, OPT.stocks[c].name, SS[c].ret]), ...Object.keys(OPT.etfs).map(c => [c, OPT.etfs[c].name, etfSeries(c).ret])];
+  const t4 = el("table"); t4.innerHTML = `<thead><tr><th></th>${items.map(i => `<th class="n">${esc(i[1])}</th>`).join("")}</tr></thead>`; const b4 = el("tbody");
+  for (const a of items) { const tr = el("tr"); tr.append(el("td", {text: a[1]})); for (const b of items) { const pairs = []; for (const [d, y] of Object.entries(b[2])) { if (d < st) continue; const x = a[2][d]; if (x != null) pairs.push([x, y]); } const res = oPearson(pairs); const td = el("td", {class: "n", style: `background:${a[0] === b[0] ? "#eceef1" : shade(res.r)}`}); td.innerHTML = a[0] === b[0] ? "—" : res.r == null ? "<span class=muted>—</span>" : `<b style="font-family:var(--mono)">${res.r.toFixed(2)}</b><br><small class=muted>${res.n}</small>`; tr.append(td); } b4.append(tr); }
+  t4.append(b4); c4.append(el("div", {class: "tbl"}, t4), el("p", {class: "note", text: "数字越接近 1，两者越同涨同跌；可以看出个股走势有多少是跟着板块 / ETF 走的。小字为样本天数。"}));
+}
+
+function ohtml(t, a) { const h = a.html; delete a.html; const e = el(t, a); e.innerHTML = h; return e; }
+function optErrNote() {
+  const E = OPT.meta.errors || []; if (!E.length) return "";
+  const lab = {k: "股价", da: "成交额", mg: "两融", ff: "东财大单 / 小单", tf: "同花顺大单 / 小单", st: "自算大单"}; const by = {};
+  for (const e of E) { const m = e.match(/^(\S+) (\w+):/); const k = m ? (lab[m[2]] || m[2]) : e.split(":")[0]; (by[k] = by[k] || []).push(m ? m[1] : ""); }
+  return el("div", {class: "gap", text: "本次未取到、页面沿用上一版或留空：" + Object.entries(by).map(([k, v]) => `${k}（${v.filter(Boolean).join("、")}）`).join("；") + (by["东财大单 / 小单"] ? "。东财资金流接口今天拒绝连接，下次更新会自动重试。" : "")});
+}
+function optChart(id, box, opt) {
+  if (CH[id]) { try { CH[id].dispose(); } catch (e) {} }
+  const c = echarts.init(box, null, {renderer: "canvas"}); c.setOption(opt); CH[id] = c; return c;
+}
+
+/*OPT_JS_END*/</script>
 <script>
 "use strict";
 const ARTIFACT_URL = "https://visualthreshold.github.io/sift-point/national-team/";
@@ -300,6 +564,7 @@ let mcp = null, db = null;
 
 /* ---------- 直达链接 ---------- */
 function encodeHash() {
+  if (S.view === "opt") return optHash();
   const p = [S.view === "data" ? "data" : "d", S.idx, "p" + (S.period === "NC" ? "N" + S.N : S.period), "r" + (S.range === "CUSTOM" ? (S.from || "").replace(/-/g, "") + "-" + (S.to || "").replace(/-/g, "") : S.range), "m" + (S.mode === "cum" ? "c" : S.mode === "line" ? "l" : "k"), "o" + (S.ovs.length ? S.ovs.join(".") : "none")];
   if (S.vsg.length && !(S.vsg.length === 1 && S.vsg[0] === "全部") && D) p.push("g" + S.vsg.map(g => vsGroups().indexOf(g)).filter(i => i >= 0).join("x"));
   if (S.cmp.length) p.push("x" + S.cmp.join("x"));
@@ -309,6 +574,7 @@ function encodeHash() {
 }
 function decodeHash(h) {
   const parts = (h || "").replace(/^#/, "").split("-"); if (!parts[0]) return;
+  if (parts[0] === "opt") { S.view = "opt"; optDecode(parts.slice(1)); return; }
   S.view = parts[0] === "data" ? "data" : "main";
   for (let i = 1; i < parts.length; i++) { const t = parts[i];
     if (/^\d{6}$/.test(t)) S.idx = t;
@@ -822,13 +1088,14 @@ function syncControls() {
   $("#range").value = S.range; $("#customRange").hidden = S.range !== "CUSTOM"; if (S.from) $("#from").value = S.from; if (S.to) $("#to").value = S.to;
   for (const c of document.querySelectorAll("#ovPick input")) c.checked = S.ovs.includes(c.value); $("#medType").value = S.medType; $("#medN").hidden = S.medType !== "C"; $("#mode").value = S.mode;
   $("#corrWin").value = S.corrWin; $("#corrSeries").value = S.corrSeries; $("#flowGroup").value = S.flowGroup; $("#flowMode").value = S.flowMode; $("#evFilter").value = S.evFilter;
-  $("#tab-main").setAttribute("aria-pressed", String(S.view === "main")); $("#tab-data").setAttribute("aria-pressed", String(S.view === "data"));
-  $("#v-main").hidden = S.view !== "main"; $("#v-data").hidden = S.view !== "data";
+  $("#tab-main").setAttribute("aria-pressed", String(S.view === "main")); $("#tab-data").setAttribute("aria-pressed", String(S.view === "data")); $("#tab-opt").setAttribute("aria-pressed", String(S.view === "opt"));
+  $("#v-main").hidden = S.view !== "main"; $("#v-data").hidden = S.view !== "data"; $("#v-opt").hidden = S.view !== "opt";
 }
 function refresh() {
   if (!D) return; syncControls(); buildBuckets(); pushHash();
   try {
     if (S.view === "data") { renderData(); return; }
+    if (S.view === "opt") { renderOpt(); return; }
     renderTiles(); renderTags(); renderVsPick();
     const ks = BK; const vis = visBuckets(); ZW.synced = false; ZW.a = Math.max(0, ks.indexOf(vis[0])); ZW.b = Math.max(ZW.a, ks.indexOf(vis[vis.length - 1]));
     const x = ks.map(k => k.partial && S.period !== "D" ? k.label + "*" : k.label);
@@ -841,7 +1108,7 @@ function refresh() {
   } catch (e) { console.error(e); toast("渲染出错：" + e.message); }
 }
 function bind() {
-  $("#tab-main").onclick = () => { S.view = "main"; refresh(); }; $("#tab-data").onclick = () => { S.view = "data"; refresh(); window.scrollTo(0, 0); }; $("#toData").onclick = () => { S.view = "data"; refresh(); window.scrollTo(0, 0); };
+  $("#tab-main").onclick = () => { S.view = "main"; refresh(); }; $("#tab-data").onclick = () => { S.view = "data"; refresh(); window.scrollTo(0, 0); }; $("#tab-opt").onclick = () => { S.view = "opt"; refresh(); window.scrollTo(0, 0); }; $("#toData").onclick = () => { S.view = "data"; refresh(); window.scrollTo(0, 0); };
   const on = (id, f) => $(id).addEventListener("change", e => { f(e.target.value, e.target); refresh(); });
   on("#period", v => S.period = v); on("#periodN", v => S.N = Math.max(1, v | 0)); on("#range", v => S.range = v); on("#from", v => S.from = v); on("#to", v => S.to = v);
   for (const c of document.querySelectorAll("#ovPick input")) c.addEventListener("change", () => { S.ovs = [...document.querySelectorAll("#ovPick input")].filter(x => x.checked).map(x => x.value);
