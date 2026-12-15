@@ -280,12 +280,12 @@ details.fold>summary .eyebrow{display:block}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.4.3/echarts.min.js"></script>
 <script>/*OPT_JS*/
-/* 光模块对照（中际旭创 / 新易盛 / 天孚通信 / 沐曦股份 + 相关 ETF）。数据：data/optical.json（fetch_optical.py 生成）。
+/* 光模块对照（中际旭创 / 新易盛 / 天孚通信 + 相关 ETF）。数据：data/optical.json（fetch_optical.py 生成）。
    由 fetch_optical.py 注入 web/index.html 的 OPT_JS 标记之间；依赖主脚本里的 $ el fmt pct cls esc toast CH S refresh。 */
 "use strict";
 const OPS = {code: "300502", range: "M6", etf: "515880", lag: 0, flowSrc: "em", cell: null};
 let OPT = null, OPT_LOADING = null;
-const OCOL = {"300308": "#1d7a60", "300502": "#6b55c9", "300394": "#a87a08", "688802": "#2a8c9b"};
+const OCOL = {"300308": "#1d7a60", "300502": "#6b55c9", "300394": "#a87a08"};
 const ORANGES = [["M1", "近 1 个月"], ["M3", "近 3 个月"], ["M6", "近 6 个月"], ["Y1", "近 1 年"], ["ALL", "2024 年起"]];
 
 function optHash() { return ["opt", "s" + OPS.code, "r" + OPS.range, "e" + OPS.etf, "l" + OPS.lag, "f" + OPS.flowSrc].join("-"); }
@@ -385,7 +385,7 @@ async function renderOpt() {
   root.innerHTML = "";
   /* 说明 */
   root.append(el("div", {class: "card intro", style: "margin-top:14px"},
-    ohtml("p", {html: `四家公司的价格、成交、两融、大单 / 小单与相关 ETF 放在同一时间轴上，并计算它们与股价涨跌的相关系数。收盘数据截至 <b>${esc(last)}</b>，更新 ${esc(OPT.meta.updated_vancouver)}（温哥华）。`}),
+    ohtml("p", {html: `三家公司的价格、成交、两融、大单 / 小单与相关 ETF 放在同一时间轴上，并计算它们与股价涨跌的相关系数。收盘数据截至 <b>${esc(last)}</b>，更新 ${esc(OPT.meta.updated_vancouver)}（温哥华）。`}),
     ohtml("p", {html: `口径：股价 = 同花顺前复权日线；两融 = 交易所个股明细（东财整理）；大单 / 小单有三种：<span class="chip warn">东财口径</span> 第三方按逐笔委托推算、约近 120 个交易日；<span class="chip warn">同花顺口径</span> 同花顺个股页资金流向，只能取当天，收盘后逐日存档；<span class="chip ok">自算</span> 用本机存档的腾讯 3 秒成交快照自己统计。后两种只从存档起有。相关只说明同步程度，不代表因果，不构成买卖建议。`}),
     optErrNote()));
   /* 控件 */
@@ -401,7 +401,7 @@ async function renderOpt() {
 
   /* 1 走势对照 + 读数表 */
   const c1 = el("div", {class: "card"}); root.append(c1);
-  c1.append(el("p", {class: "eyebrow", text: "一 · 走势"}), el("h2", {class: "t", text: "四家与 ETF 走势对照（起点 = 100）"}));
+  c1.append(el("p", {class: "eyebrow", text: "一 · 走势"}), el("h2", {class: "t", text: "三家与 ETF 走势对照（起点 = 100）"}));
   const box1 = el("div", {class: "chartbox", style: "height:340px"}); c1.append(box1);
   const allDates = [...new Set(Object.values(SS).flatMap(x => x.dates))].filter(d => d >= st).sort();
   const series1 = [];
@@ -413,7 +413,7 @@ async function renderOpt() {
   optChart("opt1", box1, {animation: false, grid: {left: 48, right: 16, top: 34, bottom: 56}, legend: {top: 0, textStyle: {fontSize: 12}},
     tooltip: {trigger: "axis", valueFormatter: v => v == null ? "—" : v.toFixed(1)}, xAxis: {type: "category", data: allDates, axisLabel: {fontSize: 11}},
     yAxis: {type: "log", logBase: 2, scale: true, axisLabel: {fontSize: 11}, splitLine: {lineStyle: {color: "#d2d6dc"}}}, dataZoom: [{type: "inside"}, {type: "slider", height: 18, bottom: 8}], series: series1});
-  c1.append(el("p", {class: "note", text: "纵轴为对数刻度，同样的涨跌幅高度相同。上市晚于起点的（如沐曦股份）从上市首日起算 100。"}));
+  c1.append(el("p", {class: "note", text: "纵轴为对数刻度，同样的涨跌幅高度相同。上市晚于起点的从上市首日起算 100。"}));
   /* 读数表 */
   const sumRow = (c) => { const X = SS[c], ds = X.dates.filter(d => d >= st); if (!ds.length) return null; const d0 = ds[0], d1 = ds[ds.length - 1];
     const rets = ds.map(d => X.ret[d]).filter(x => x != null); const vol = rets.length > 5 ? Math.sqrt(rets.reduce((a, b) => a + b * b, 0) / rets.length) * Math.sqrt(250) : null;
@@ -504,7 +504,7 @@ async function renderOpt() {
       tr.append(td); }
     tr.append(el("td", {class: "muted", style: "font-size:12px", text: desc})); body3.append(tr);
   }
-  /* 四家日收益互相关 */
+  /* 三家日收益互相关 */
   tb3.append(body3); c3.append(el("div", {class: "tbl"}, tb3));
   if (empty.length) c3.append(el("p", {class: "note", text: "所选范围内暂无数据、未列出：" + empty.join("、") + "。"}));
   c3.append(ohtml("p", {class: "note", html: "颜色：<span style='color:#d1373b'>红 = 正相关</span>（数据越大，涨得越多），<span style='color:#11865a'>绿 = 负相关</span>；颜色越深关系越强。带 * 的格子 |r| 小于 2/√样本数，可视为统计上不明显。样本少于 20 天不上色。<br>注意：主力 / 大单净流入按成交方向推算，与当天涨跌天然同向，所以「同一天」相关偏高属于口径使然；判断有无预示作用，请切到「领先一天」。"}));
@@ -518,9 +518,9 @@ async function renderOpt() {
       series: [{type: "scatter", symbolSize: 6, itemStyle: {color: OCOL[c], opacity: .7}, data: P.map(p => [p[0], +(p[1] * 100).toFixed(3), p[2]])}, {type: "line", data: fit, showSymbol: false, lineStyle: {color: "#1a2028", type: "dashed"}}]});
   }
 
-  /* 4 四家与 ETF 日收益相关矩阵 */
+  /* 4 三家与 ETF 日收益相关矩阵 */
   const c4 = el("div", {class: "card", style: "margin-top:12px"}); root.append(c4);
-  c4.append(el("p", {class: "eyebrow", text: "四 · 联动程度"}), el("h2", {class: "t", text: "四家与 ETF 的日涨跌相关矩阵"}));
+  c4.append(el("p", {class: "eyebrow", text: "四 · 联动程度"}), el("h2", {class: "t", text: "三家与 ETF 的日涨跌相关矩阵"}));
   const items = [...codes.map(c => [c, OPT.stocks[c].name, SS[c].ret]), ...Object.keys(OPT.etfs).map(c => [c, OPT.etfs[c].name, etfSeries(c).ret])];
   const t4 = el("table"); t4.innerHTML = `<thead><tr><th></th>${items.map(i => `<th class="n">${esc(i[1])}</th>`).join("")}</tr></thead>`; const b4 = el("tbody");
   for (const a of items) { const tr = el("tr"); tr.append(el("td", {text: a[1]})); for (const b of items) { const pairs = []; for (const [d, y] of Object.entries(b[2])) { if (d < st) continue; const x = a[2][d]; if (x != null) pairs.push([x, y]); } const res = oPearson(pairs); const td = el("td", {class: "n", style: `background:${a[0] === b[0] ? "#eceef1" : shade(res.r)}`}); td.innerHTML = a[0] === b[0] ? "—" : res.r == null ? "<span class=muted>—</span>" : `<b style="font-family:var(--mono)">${res.r.toFixed(2)}</b><br><small class=muted>${res.n}</small>`; tr.append(td); } b4.append(tr); }
